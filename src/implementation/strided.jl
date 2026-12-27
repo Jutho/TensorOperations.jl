@@ -25,21 +25,16 @@ function tensoradd!(
 
     α′ = standardize_scalartype(C, α)
     β′ = standardize_scalartype(C, β)
-    _strided_add!(C, A, pA, conjA, α′, β′)
-    return C
-end
-
-function _strided_add!(C, A, pA, conjA, α, β)
     p = linearize(pA)
 
     # Branch on conjugation so each kernel call sees a concrete view type.
     if conjA
-        stridedtensoradd!(SV(C), conj(SV(A)), p, α, β)
+        stridedtensoradd!(SV(C), conj(SV(A)), p, α′, β′)
     else
-        stridedtensoradd!(SV(C), SV(A), p, α, β)
+        stridedtensoradd!(SV(C), SV(A), p, α′, β′)
     end
 
-    return nothing
+    return C
 end
 
 function tensortrace!(
@@ -68,11 +63,10 @@ function _strided_trace!(C, A, p, q, conjA, α, β)
     return nothing
 end
 
-# Fold singleton coefficients only for dense BLAS arrays, where conversion
-# cannot fail. This lets all ranks share the same code for assignment and accumulation.
-_blas_coefficient(C, α) = α
-function _blas_coefficient(::Array{T}, α::Union{One, Zero}) where {T <: BlasFloat}
-    return isconcretetype(T) ? convert(T, α) : α
+# BLAS uses the output element type for both real and complex coefficients.
+function _standardize_blas_scalar(C, α)
+    T = scalartype(C)
+    return T <: BlasFloat && isconcretetype(T) ? convert(T, α) : standardize_scalartype(C, α)
 end
 
 function tensorcontract!(
@@ -83,8 +77,8 @@ function tensorcontract!(
         α::Number, β::Number,
         backend::StridedBLAS, allocator = DefaultAllocator()
     )
-    α′ = _blas_coefficient(C, α)
-    β′ = _blas_coefficient(C, β)
+    α′ = _standardize_blas_scalar(C, α)
+    β′ = _standardize_blas_scalar(C, β)
     _blas_contract_checked!(C, A, pA, conjA, B, pB, conjB, pAB, α′, β′, backend, allocator)
     return C
 end
@@ -98,9 +92,6 @@ function _blas_contract_checked!(
     (Base.mightalias(C, A) || Base.mightalias(C, B)) &&
         throw(ArgumentError("output tensor must not be aliased with input tensor"))
 
-    # Preserve validation order for conversions that may throw.
-    α = standardize_scalartype(C, α)
-    β = standardize_scalartype(C, β)
     pAB′ = linearize(pAB)
 
     if conjA && conjB
@@ -170,17 +161,17 @@ end
 # broadcast or reduced dimensions. Empty arrays and zero coefficients are handled separately,
 # such that the kernels need no checks per element.
 
-function stridedtensoradd!(
+@noinline function stridedtensoradd!(
         C::StridedView, A::StridedView, pA::IndexTuple, α::Number, β::Number,
     )
     argcheck_tensoradd(C, A, pA)
     dimcheck_tensoradd(C, A, pA)
     !istrivialpermutation(pA) && Base.mightalias(C, A) &&
         throw(ArgumentError("output tensor must not be aliased with input tensor"))
-    isempty(C) && return C
+    isempty(C) && return nothing
     if iszero(α)
         scale!(C, β)
-        return C
+        return nothing
     end
     A′ = unsafe_stridedview(A, size(C), unsafe_getindices(strides(A), pA))
     if iszero(β)
@@ -188,7 +179,7 @@ function stridedtensoradd!(
     else
         Strided._mapreduce_order!(Scaler(α), Rescaled(β), nothing, (C, A′))
     end
-    return C
+    return nothing
 end
 
 function stridedtensortrace!(

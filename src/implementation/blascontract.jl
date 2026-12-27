@@ -15,21 +15,14 @@ function blas_contract!(C, A, pA, B, pB, pAB, α, β, backend, allocator)
     end
     cp = allocator_checkpoint!(allocator)
     cost, plan = _blas_plan(C, A, pA, B, pB, pAB)
-    # Empty operands may need packing even when the cost is zero.
-    if ndims(C) <= 1 && ndims(A) <= 2 && ndims(B) <= 2 && plan.a && plan.b && plan.c
-        mul!(_blas_matrix(C, plan.ipAB), _blas_matrix(A, pA), _blas_matrix(B, pB), α, β)
-        allocator_reset!(allocator, cp)
-        return C
-    end
     if !iszero(cost)
         reversecost, reverseplan = _blas_plan(C, B, rpB, A, rpA, rpAB)
-        if reversecost < cost
-            C = _blas_contract!(C, B, rpB, A, rpA, rpAB, reverseplan, α, β, backend, allocator)
-            allocator_reset!(allocator, cp)
-            return C
-        end
     end
-    C = _blas_contract!(C, A, pA, B, pB, pAB, plan, α, β, backend, allocator)
+    if iszero(cost) || cost <= reversecost
+        _blas_contract!(C, A, pA, B, pB, pAB, plan, α, β, backend, allocator)
+    else
+        _blas_contract!(C, B, rpB, A, rpA, rpAB, reverseplan, α, β, backend, allocator)
+    end
     allocator_reset!(allocator, cp)
     return C
 end
@@ -62,28 +55,44 @@ end
 # Pass each matrix directly to the next step to avoid a union of packed and
 # unpacked views and drop the original input rank from later specializations.
 function _blas_contract!(C, A, pA, B, pB, pAB, plan, α, β, backend, allocator)
-    if plan.a
-        return _blas_contract_B!(C, _blas_matrix(A, pA), B, pB, pAB, plan, α, β, backend, allocator)
+    Aisblasmatrix, Bisblasmatrix, Cisblasdestination, ipAB = plan
+    if Aisblasmatrix
+        _blas_contract_B!(
+            C, _blas_matrix(A, pA), B, pB, pAB,
+            Bisblasmatrix, Cisblasdestination, ipAB,
+            α, β, backend, allocator,
+        )
     else
         Amat, A_ = _pack_blas_input(eltype(C), A, pA, backend, allocator)
-        _blas_contract_B!(C, Amat, B, pB, pAB, plan, α, β, backend, allocator)
+        _blas_contract_B!(
+            C, Amat, B, pB, pAB,
+            Bisblasmatrix, Cisblasdestination, ipAB,
+            α, β, backend, allocator,
+        )
         tensorfree!(A_, allocator)
-        return C
     end
+    return C
 end
-function _blas_contract_B!(C, A, B, pB, pAB, plan, α, β, backend, allocator)
-    if plan.b
-        return _blas_contract_C!(C, A, _blas_matrix(B, pB), pAB, plan, α, β, backend, allocator)
+function _blas_contract_B!(
+        C, A, B, pB, pAB,
+        Bisblasmatrix, Cisblasdestination, ipAB,
+        α, β, backend, allocator,
+    )
+    if Bisblasmatrix
+        _blas_contract_C!(
+            C, A, _blas_matrix(B, pB), pAB,
+            Cisblasdestination, ipAB,
+            α, β, backend, allocator,
+        )
     else
         Bmat, B_ = _pack_blas_input(eltype(C), B, pB, backend, allocator)
-        _blas_contract_C!(C, A, Bmat, pAB, plan, α, β, backend, allocator)
+        _blas_contract_C!(C, A, Bmat, pAB, Cisblasdestination, ipAB, α, β, backend, allocator)
         tensorfree!(B_, allocator)
-        return C
     end
+    return C
 end
-function _blas_contract_C!(C, A, B, pAB, plan, α, β, backend, allocator)
-    ipAB = plan.ipAB
-    if plan.c
+function _blas_contract_C!(C, A, B, pAB, Cisblasdestination, ipAB, α, β, backend, allocator)
+    if Cisblasdestination
         mul!(_blas_matrix(C, ipAB), A, B, α, β)
     else
         TC = eltype(C)
@@ -170,11 +179,11 @@ end
 
 function _blas_plan(C, A, pA, B, pB, pAB)
     ipAB = oindABinC(pAB, pA, pB)
-    a = isblascontractable(A, pA) && eltype(A) === eltype(C)
-    b = isblascontractable(B, pB) && eltype(B) === eltype(C)
-    c = isblasdestination(C, ipAB)
-    cost = length(A) * !a + length(B) * !b + length(C) * !c
-    return cost, (; a, b, c, ipAB)
+    Aisblasmatrix = isblascontractable(A, pA) && eltype(A) === eltype(C)
+    Bisblasmatrix = isblascontractable(B, pB) && eltype(B) === eltype(C)
+    Cisblasdestination = isblasdestination(C, ipAB)
+    cost = length(A) * !Aisblasmatrix + length(B) * !Bisblasmatrix + length(C) * !Cisblasdestination
+    return cost, (Aisblasmatrix, Bisblasmatrix, Cisblasdestination, ipAB)
 end
 
 contract_memcost(C, A, pA, B, pB, pAB) = first(_blas_plan(C, A, pA, B, pB, pAB))
