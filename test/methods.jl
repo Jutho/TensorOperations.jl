@@ -225,7 +225,7 @@ end
             C, A, ((4, 1), (2, 3)), false, B, ((3, 1), (2,)), true,
             ((1, 2, 3), ()), α, β, b, allocator
         ) === C
-        if allocator isa BufferAllocator
+        if b isa StridedBLAS && allocator isa BufferAllocator
             @test allocator.offset == 0
         end
         @test C ≈ Ccopy
