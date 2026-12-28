@@ -73,13 +73,13 @@ function _blas_contract!(C, A, pA, B, pB, pAB, plan, α, β, backend, allocator)
 end
 function _blas_contract_B!(C, A, B, pB, pAB, plan, α, β, backend, allocator)
     if plan.b
-        return _blas_contract_C!(C, A, _blas_matrix(B, pB), pAB, plan, α, β, backend, allocator)
+        _blas_contract_C!(C, A, _blas_matrix(B, pB), pAB, plan, α, β, backend, allocator)
     else
         Bmat, B_ = _pack_blas_input(eltype(C), B, pB, backend, allocator)
         _blas_contract_C!(C, A, Bmat, pAB, plan, α, β, backend, allocator)
         tensorfree!(B_, allocator)
-        return C
     end
+    return C
 end
 function _blas_contract_C!(C, A, B, pAB, plan, α, β, backend, allocator)
     ipAB = plan.ipAB
