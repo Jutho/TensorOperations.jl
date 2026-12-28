@@ -254,6 +254,32 @@ end
             ((1, 3, 2), ()), α, β, b
         )
     end
+
+    if b isa TensorOperations.StridedBackend
+        SV = TensorOperations.StridedView
+        p, q = ((1,), (2,)), ((1, 2), ())
+        α, β = TensorOperations.One(), TensorOperations.Zero()
+        for T in (Float64, ComplexF64)
+            A = view(randn(T, 6, 3), 1:2:6, :)
+            B = randn(T, 3, 3)
+            X = randn(T, 3, 3, 2, 2)
+            trX = X[:, :, 1, 1] + X[:, :, 2, 2]
+            storage = fill(T(NaN), 6, 3)
+            C = SV(view(storage, 1:2:6, :))
+            for ca in (false, true)
+                a = ca ? conj.(A) : A
+                @test tensoradd!(C, SV(A), ((2, 1), ()), ca, 0.625, 0, b) === C
+                @test Array(C) ≈ 0.625 * transpose(a)
+                @test tensortrace!(C, SV(X), q, ((3,), (4,)), ca, 1, 1, b) === C
+                @test Array(C) ≈ 0.625 * transpose(a) + (ca ? conj.(trX) : trX)
+                for cb in (false, true)
+                    @test tensorcontract!(C, SV(A), p, ca, SV(B), p, cb, q, α, β, b) === C
+                    @test Array(C) ≈ a * (cb ? conj.(B) : B)
+                end
+            end
+            @test all(isnan, storage[2:2:6, :])
+        end
+    end
 end
 
 # β = 0 must act as a strong zero: uninitialized output must not leak NaNs
@@ -305,32 +331,6 @@ end
         ((1, 2), ()), 1, Zero()
     )
     @test C5 ≈ S * S
-end
-
-@testset "StridedView inputs and output" for T in (Float64, ComplexF64)
-    SV = TensorOperations.StridedView
-    A = SV(view(randn(T, 6, 3), 1:2:6, :))
-    B = SV(randn(T, 3, 3))
-    X = SV(randn(T, 3, 3, 2, 2))
-    storage = fill(T(NaN), 6, 3)
-    C = SV(view(storage, 1:2:6, :))
-    p = ((1,), (2,))
-    q = ((1, 2), ())
-    backend = StridedNative()
-    α, β = TensorOperations.One(), TensorOperations.Zero()
-    for c in (false, true)
-        a = c ? conj.(Array(A)) : Array(A)
-        @test tensoradd!(C, A, ((2, 1), ()), c, 0.625, 0, backend) === C
-        @test Array(C) ≈ 0.625 * transpose(a)
-        @test tensortrace!(C, X, q, ((3,), (4,)), c, 1, 1, backend) === C
-        trX = Array(X)[:, :, 1, 1] + Array(X)[:, :, 2, 2]
-        @test Array(C) ≈ 0.625 * transpose(a) + (c ? conj.(trX) : trX)
-        for b in (backend, StridedBLAS()), cb in (false, true)
-            @test tensorcontract!(C, A, p, c, B, p, cb, q, α, β, b) === C
-            @test Array(C) ≈ a * (cb ? conj.(Array(B)) : Array(B))
-        end
-    end
-    @test all(isnan, storage[2:2:6, :])
 end
 
 @testset "BLAS vector contractions" for n in (0, 4)
