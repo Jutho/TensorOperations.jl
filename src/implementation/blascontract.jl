@@ -15,20 +15,11 @@ function blas_contract!(C, A, pA, B, pB, pAB, α, β, backend, allocator)
     end
     cp = allocator_checkpoint!(allocator)
     cost, plan = _blas_plan(C, A, pA, B, pB, pAB)
-    # Bypass the packing helpers for small matrix-vector and vector-matrix products.
-    # Empty operands may still need packing even when the cost is zero.
-    Aisblasmatrix, Bisblasmatrix, Cisblasdestination, ipAB = plan
-    if ndims(C) <= 1 && ndims(A) <= 2 && ndims(B) <= 2 &&
-            Aisblasmatrix && Bisblasmatrix && Cisblasdestination
-        mul!(_blas_matrix(C, ipAB), _blas_matrix(A, pA), _blas_matrix(B, pB), α, β)
-        allocator_reset!(allocator, cp)
-        return C
-    end
     if !iszero(cost)
         reversecost, reverseplan = _blas_plan(C, B, rpB, A, rpA, rpAB)
     end
     if iszero(cost) || cost <= reversecost
-        _blas_contract!(C, A, pA, B, pB, pAB, plan, α, β, backend, allocator)
+        @inline _blas_contract!(C, A, pA, B, pB, pAB, plan, α, β, backend, allocator)
     else
         _blas_contract!(C, B, rpB, A, rpA, rpAB, reverseplan, α, β, backend, allocator)
     end
@@ -66,7 +57,7 @@ end
 function _blas_contract!(C, A, pA, B, pB, pAB, plan, α, β, backend, allocator)
     Aisblasmatrix, Bisblasmatrix, Cisblasdestination, ipAB = plan
     if Aisblasmatrix
-        _blas_contract_B!(
+        @inline _blas_contract_B!(
             C, _blas_matrix(A, pA), B, pB, pAB,
             Bisblasmatrix, Cisblasdestination, ipAB,
             α, β, backend, allocator,
@@ -88,7 +79,7 @@ function _blas_contract_B!(
         α, β, backend, allocator,
     )
     if Bisblasmatrix
-        _blas_contract_C!(
+        @inline _blas_contract_C!(
             C, A, _blas_matrix(B, pB), pAB,
             Cisblasdestination, ipAB,
             α, β, backend, allocator,
