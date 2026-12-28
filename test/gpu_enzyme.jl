@@ -8,19 +8,6 @@ if VERSION < v"1.11"
     Enzyme.Compiler.RunAttributor[] = false
 end
 
-test_result(a::AbstractArray, b::AbstractArray; kwargs...) =
-    isapprox(collect(a), collect(b); kwargs...)
-
-function compare(f, AT::Type, xs...; kwargs...)
-    cpu_in = map(deepcopy, xs) # copy on CPU
-    gpu_in = map(adapt(AT), xs) # adapt on GPU
-
-    cpu_out = f(cpu_in...)
-    gpu_out = f(gpu_in...)
-
-    return test_result(cpu_out, gpu_out; kwargs...)
-end
-
 # types to test for
 ATs = []
 CUDACore.functional() && push!(ATs, CuArray)
