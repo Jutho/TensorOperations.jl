@@ -4,24 +4,28 @@
 # all of the following methods expect that basic argument checks on dimensionality and
 # permutation validity have already been performed
 function blas_contract!(C, A, pA, B, pB, pAB, α, β, backend, allocator)
-    rpA = reverse(pA)
-    rpB = reverse(pB)
-    # note: `pAB` is only ever consumed through `linearize`/`invperm` from here on, so it is
-    # canonicalized to an `IndexTuple` and the reversed permutation does not need to be
-    # repartitioned the way `pAB` is
     pAB = linearize(pAB)
-    rpAB = let N₁ = numout(pA), N₂ = numin(pB)
-        map(n -> ifelse(n > N₁, n - N₁, n + N₂), pAB)
-    end
     cp = allocator_checkpoint!(allocator)
     cost, plan = _blas_plan(C, A, pA, B, pB, pAB)
-    if !iszero(cost)
-        reversecost, reverseplan = _blas_plan(C, B, rpB, A, rpA, rpAB)
-    end
-    if iszero(cost) || cost <= reversecost
-        @inline _blas_contract!(C, A, pA, B, pB, pAB, plan, α, β, backend, allocator)
+    Aisblasmatrix, Bisblasmatrix, Cisblasdestination, ipAB = plan
+    # Empty operands may still need packing even when the cost is zero.
+    if Aisblasmatrix && Bisblasmatrix && Cisblasdestination
+        mul!(_blas_matrix(C, ipAB), _blas_matrix(A, pA), _blas_matrix(B, pB), α, β)
     else
-        _blas_contract!(C, B, rpB, A, rpA, rpAB, reverseplan, α, β, backend, allocator)
+        if !iszero(cost)
+            rpA = reverse(pA)
+            rpB = reverse(pB)
+            # Swap the output index groups for Bᵀ * Aᵀ.
+            rpAB = let N₁ = numout(pA), N₂ = numin(pB)
+                map(n -> ifelse(n > N₁, n - N₁, n + N₂), pAB)
+            end
+            reversecost, reverseplan = _blas_plan(C, B, rpB, A, rpA, rpAB)
+        end
+        if iszero(cost) || cost <= reversecost
+            _blas_contract!(C, A, pA, B, pB, pAB, plan, α, β, backend, allocator)
+        else
+            _blas_contract!(C, B, rpB, A, rpA, rpAB, reverseplan, α, β, backend, allocator)
+        end
     end
     allocator_reset!(allocator, cp)
     return C
@@ -54,10 +58,10 @@ end
 
 # Pass each matrix directly to the next step to avoid a union of packed and
 # unpacked views and drop the original input rank from later specializations.
-function _blas_contract!(C, A, pA, B, pB, pAB, plan, α, β, backend, allocator)
+@noinline function _blas_contract!(C, A, pA, B, pB, pAB, plan, α, β, backend, allocator)
     Aisblasmatrix, Bisblasmatrix, Cisblasdestination, ipAB = plan
     if Aisblasmatrix
-        @inline _blas_contract_B!(
+        _blas_contract_B!(
             C, _blas_matrix(A, pA), B, pB, pAB,
             Bisblasmatrix, Cisblasdestination, ipAB,
             α, β, backend, allocator,
@@ -79,7 +83,7 @@ function _blas_contract_B!(
         α, β, backend, allocator,
     )
     if Bisblasmatrix
-        @inline _blas_contract_C!(
+        _blas_contract_C!(
             C, A, _blas_matrix(B, pB), pAB,
             Cisblasdestination, ipAB,
             α, β, backend, allocator,
