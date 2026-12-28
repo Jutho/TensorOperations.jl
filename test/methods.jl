@@ -351,16 +351,26 @@ end
     @test C ≈ A * y
 end
 
-@testset "BLAS reversed contraction avoids an output temporary" begin
+@testset "BLAS contractions without temporary storage" begin
     A = randn(ComplexF64, 2, 3, 4)
     B = randn(ComplexF64, 4, 5)
-    C = zeros(ComplexF64, 5, 2, 3)
+    AB = reshape(A, 6, 4) * B
     alloc = BufferAllocator()
+
+    C = fill(ComplexF64(NaN), 2, 3, 5)
+    @test tensorcontract!(
+        C, A, ((1, 2), (3,)), false, B, ((1,), (2,)), false,
+        ((1, 2, 3), ()), 1, 0, StridedBLAS(), alloc
+    ) === C
+    @test C ≈ reshape(AB, 2, 3, 5)
+    @test alloc.max_offset == 0
+
+    C = zeros(ComplexF64, 5, 2, 3)
     # C[j, i, l] = A[i, l, k] * B[k, j] can be written directly as Bᵀ * Aᵀ.
     tensorcontract!(
         C, A, ((1, 2), (3,)), false, B, ((1,), (2,)), false,
         ((3, 1, 2), ()), 1, 0, StridedBLAS(), alloc
     )
-    @test C ≈ reshape(transpose(reshape(A, 6, 4) * B), 5, 2, 3)
+    @test C ≈ reshape(transpose(AB), 5, 2, 3)
     @test alloc.max_offset == 0
 end

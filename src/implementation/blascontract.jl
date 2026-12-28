@@ -15,13 +15,19 @@ function blas_contract!(C, A, pA, B, pB, pAB, α, β, backend, allocator)
     end
     cp = allocator_checkpoint!(allocator)
     cost, plan = _blas_plan(C, A, pA, B, pB, pAB)
-    if !iszero(cost)
-        reversecost, reverseplan = _blas_plan(C, B, rpB, A, rpA, rpAB)
-    end
-    if iszero(cost) || cost <= reversecost
-        _blas_contract!(C, A, pA, B, pB, pAB, plan, α, β, backend, allocator)
+    Aisblasmatrix, Bisblasmatrix, Cisblasdestination, ipAB = plan
+    # Empty operands may still need packing even when the cost is zero.
+    if Aisblasmatrix && Bisblasmatrix && Cisblasdestination
+        mul!(_blas_matrix(C, ipAB), _blas_matrix(A, pA), _blas_matrix(B, pB), α, β)
     else
-        _blas_contract!(C, B, rpB, A, rpA, rpAB, reverseplan, α, β, backend, allocator)
+        if !iszero(cost)
+            reversecost, reverseplan = _blas_plan(C, B, rpB, A, rpA, rpAB)
+        end
+        if iszero(cost) || cost <= reversecost
+            _blas_contract!(C, A, pA, B, pB, pAB, plan, α, β, backend, allocator)
+        else
+            _blas_contract!(C, B, rpB, A, rpA, rpAB, reverseplan, α, β, backend, allocator)
+        end
     end
     allocator_reset!(allocator, cp)
     return C
