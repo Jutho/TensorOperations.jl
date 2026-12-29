@@ -27,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Performance
 
-- Strided tensor operations precompile faster by sharing code across coefficient types and reusing BLAS input packing code when only the other operand changes ([#339](https://github.com/QuantumKitHub/TensorOperations.jl/pull/339)).
+- Strided tensor operations share compiled code across coefficient types and reuse BLAS input packing code. In benchmarks across four Julia versions, precompiling and loading TensorOperations took about 40% less CPU time than in v5.8.6 ([#339](https://github.com/QuantumKitHub/TensorOperations.jl/pull/339)).
 
 ## [5.8.6](https://github.com/QuantumKitHub/TensorOperations.jl/compare/v5.8.5...v5.8.6) - 2026-12-22
 
