@@ -221,10 +221,13 @@ end
                 Ccopy[d, a, e] += α * A[a, b, c, d] * conj(B[c, e, b])
             end
         end
-        tensorcontract!(
+        @test tensorcontract!(
             C, A, ((4, 1), (2, 3)), false, B, ((3, 1), (2,)), true,
             ((1, 2, 3), ()), α, β, b, allocator
-        )
+        ) === C
+        if b isa StridedBLAS && allocator isa BufferAllocator
+            @test allocator.offset == 0
+        end
         @test C ≈ Ccopy
         @test_throws IndexError tensorcontract!(
             C,
@@ -250,6 +253,32 @@ end
             B, ((1, 3), (2,)), false,
             ((1, 3, 2), ()), α, β, b
         )
+    end
+
+    if b isa TensorOperations.StridedBackend
+        SV = TensorOperations.StridedView
+        p, q = ((1,), (2,)), ((1, 2), ())
+        α, β = TensorOperations.One(), TensorOperations.Zero()
+        for T in (Float64, ComplexF64)
+            A = view(randn(T, 6, 3), 1:2:6, :)
+            B = randn(T, 3, 3)
+            X = randn(T, 3, 3, 2, 2)
+            trX = X[:, :, 1, 1] + X[:, :, 2, 2]
+            storage = fill(T(NaN), 6, 3)
+            C = SV(view(storage, 1:2:6, :))
+            for ca in (false, true)
+                a = ca ? conj.(A) : A
+                @test tensoradd!(C, SV(A), ((2, 1), ()), ca, 0.625, 0, b) === C
+                @test Array(C) ≈ 0.625 * transpose(a)
+                @test tensortrace!(C, SV(X), q, ((3,), (4,)), ca, 1, 1, b) === C
+                @test Array(C) ≈ 0.625 * transpose(a) + (ca ? conj.(trX) : trX)
+                for cb in (false, true)
+                    @test tensorcontract!(C, SV(A), p, ca, SV(B), p, cb, q, α, β, b) === C
+                    @test Array(C) ≈ a * (cb ? conj.(B) : B)
+                end
+            end
+            @test all(isnan, storage[2:2:6, :])
+        end
     end
 end
 
@@ -302,4 +331,46 @@ end
         ((1, 2), ()), 1, Zero()
     )
     @test C5 ≈ S * S
+end
+
+@testset "BLAS vector contractions" for n in (0, 4)
+    A = randn(ComplexF64, 3, n)
+    x = randn(ComplexF64, n)
+    y = randn(Float32, n)
+    C = fill(ComplexF64(NaN), 3)
+    backend = StridedBLAS()
+
+    @tensor backend = backend C[i] = A[i, k] * x[k]
+    @test C ≈ A * x
+    @tensor backend = backend C[i] += x[k] * A[i, k]
+    @test C ≈ 2 * (A * x)
+
+    # An empty input can require conversion even when its packing cost is zero.
+    fill!(C, NaN)
+    @tensor backend = backend C[i] = A[i, k] * y[k]
+    @test C ≈ A * y
+end
+
+@testset "BLAS contractions without temporary storage" begin
+    A = randn(ComplexF64, 2, 3, 4)
+    B = randn(ComplexF64, 4, 5)
+    AB = reshape(A, 6, 4) * B
+    alloc = BufferAllocator()
+
+    C = fill(ComplexF64(NaN), 2, 3, 5)
+    @test tensorcontract!(
+        C, A, ((1, 2), (3,)), false, B, ((1,), (2,)), false,
+        ((1, 2, 3), ()), 1, 0, StridedBLAS(), alloc
+    ) === C
+    @test C ≈ reshape(AB, 2, 3, 5)
+    @test alloc.max_offset == 0
+
+    C = zeros(ComplexF64, 5, 2, 3)
+    # C[j, i, l] = A[i, l, k] * B[k, j] can be written directly as Bᵀ * Aᵀ.
+    tensorcontract!(
+        C, A, ((1, 2), (3,)), false, B, ((1,), (2,)), false,
+        ((3, 1, 2), ()), 1, 0, StridedBLAS(), alloc
+    )
+    @test C ≈ reshape(transpose(AB), 5, 2, 3)
+    @test alloc.max_offset == 0
 end

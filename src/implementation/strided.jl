@@ -12,6 +12,9 @@ select_backend(::typeof(tensorcontract!), C::StridedViewOrDiagonal, A::StridedVi
 # Force strided implementation on AbstractArray instances with Strided backend
 #-------------------------------------------------------------------------------------------
 const SV = StridedView
+
+# Normalize coefficients and output permutations before calling the non-inlined kernels.
+# Return C here to avoid copying view descriptors back from the helpers.
 function tensoradd!(
         C::AbstractArray,
         A::AbstractArray, pA::Index2Tuple, conjA::Bool,
@@ -20,16 +23,15 @@ function tensoradd!(
     )
     @nospecialize backend allocator
 
-    # standardize input types for compilation time
     α′ = standardize_scalartype(C, α)
     β′ = standardize_scalartype(C, β)
-    p = linearize(pA)
+    pA′ = linearize(pA)
 
-    # resolve conj flags and absorb into StridedView constructor to avoid type instabilities later on
+    # Branch on conjugation so each kernel call sees a concrete view type.
     if conjA
-        stridedtensoradd!(SV(C), conj(SV(A)), p, α′, β′)
+        stridedtensoradd!(SV(C), conj(SV(A)), pA′, α′, β′)
     else
-        stridedtensoradd!(SV(C), SV(A), p, α′, β′)
+        stridedtensoradd!(SV(C), SV(A), pA′, α′, β′)
     end
 
     return C
@@ -43,12 +45,10 @@ function tensortrace!(
     )
     @nospecialize backend allocator
 
-    # standardize input types for compilation time
     α′ = standardize_scalartype(C, α)
     β′ = standardize_scalartype(C, β)
     p′ = linearize(p)
 
-    # resolve conj flags and absorb into StridedView constructor to avoid type instabilities later on
     if conjA
         stridedtensortrace!(SV(C), conj(SV(A)), p′, q, α′, β′)
     else
@@ -56,6 +56,12 @@ function tensortrace!(
     end
 
     return C
+end
+
+# BLAS uses the output element type for both real and complex coefficients.
+function _standardize_blas_scalar(C, α)
+    T = scalartype(C)
+    return T <: BlasFloat && isconcretetype(T) ? convert(T, α) : standardize_scalartype(C, α)
 end
 
 function tensorcontract!(
@@ -66,29 +72,35 @@ function tensorcontract!(
         α::Number, β::Number,
         backend::StridedBLAS, allocator = DefaultAllocator()
     )
+    α′ = _standardize_blas_scalar(C, α)
+    β′ = _standardize_blas_scalar(C, β)
+    pAB′ = linearize(pAB)
+
+    stridedblascontract!(C, A, pA, conjA, B, pB, conjB, pAB′, α′, β′, backend, allocator)
+    return C
+end
+
+@noinline function stridedblascontract!(
+        C, A, pA, conjA, B, pB, conjB, pAB, α, β, backend, allocator
+    )
     argcheck_tensorcontract(C, A, pA, B, pB, pAB)
     dimcheck_tensorcontract(C, A, pA, B, pB, pAB)
 
+    # Converting disjoint slices to StridedViews can lose precise alias information.
     (Base.mightalias(C, A) || Base.mightalias(C, B)) &&
         throw(ArgumentError("output tensor must not be aliased with input tensor"))
 
-    # standardize input types for compilation time
-    α′ = standardize_scalartype(C, α)
-    β′ = standardize_scalartype(C, β)
-    pAB′ = linearize(pAB)
-
-    # resolve conj flags and absorb into StridedView constructor to avoid type instabilities later on
     if conjA && conjB
-        blas_contract!(SV(C), conj(SV(A)), pA, conj(SV(B)), pB, pAB′, α′, β′, backend, allocator)
+        blas_contract!(SV(C), conj(SV(A)), pA, conj(SV(B)), pB, pAB, α, β, backend, allocator)
     elseif conjA
-        blas_contract!(SV(C), conj(SV(A)), pA, SV(B), pB, pAB′, α′, β′, backend, allocator)
+        blas_contract!(SV(C), conj(SV(A)), pA, SV(B), pB, pAB, α, β, backend, allocator)
     elseif conjB
-        blas_contract!(SV(C), SV(A), pA, conj(SV(B)), pB, pAB′, α′, β′, backend, allocator)
+        blas_contract!(SV(C), SV(A), pA, conj(SV(B)), pB, pAB, α, β, backend, allocator)
     else
-        blas_contract!(SV(C), SV(A), pA, SV(B), pB, pAB′, α′, β′, backend, allocator)
+        blas_contract!(SV(C), SV(A), pA, SV(B), pB, pAB, α, β, backend, allocator)
     end
 
-    return C
+    return nothing
 end
 
 function tensorcontract!(
@@ -101,12 +113,10 @@ function tensorcontract!(
     )
     @nospecialize backend allocator
 
-    # standardize input types for compilation time
     α′ = standardize_scalartype(C, α)
     β′ = standardize_scalartype(C, β)
     pAB′ = linearize(pAB)
 
-    # resolve conj flags and absorb into StridedView constructor to avoid type instabilities later on
     if conjA && conjB
         stridedtensorcontract!(SV(C), conj(SV(A)), pA, conj(SV(B)), pB, pAB′, α′, β′)
     elseif conjA
@@ -142,17 +152,17 @@ end
 # broadcast or reduced dimensions. Empty arrays and zero coefficients are handled separately,
 # such that the kernels need no checks per element.
 
-function stridedtensoradd!(
+@noinline function stridedtensoradd!(
         C::StridedView, A::StridedView, pA::IndexTuple, α::Number, β::Number,
     )
     argcheck_tensoradd(C, A, pA)
     dimcheck_tensoradd(C, A, pA)
     !istrivialpermutation(pA) && Base.mightalias(C, A) &&
         throw(ArgumentError("output tensor must not be aliased with input tensor"))
-    isempty(C) && return C
+    isempty(C) && return nothing
     if iszero(α)
         scale!(C, β)
-        return C
+        return nothing
     end
     A′ = unsafe_stridedview(A, size(C), unsafe_getindices(strides(A), pA))
     if iszero(β)
@@ -160,10 +170,10 @@ function stridedtensoradd!(
     else
         Strided._mapreduce_order!(Scaler(α), Rescaled(β), nothing, (C, A′))
     end
-    return C
+    return nothing
 end
 
-function stridedtensortrace!(
+@noinline function stridedtensortrace!(
         C::StridedView, A::StridedView, p::IndexTuple, q::Index2Tuple, α::Number, β::Number,
     )
     argcheck_tensortrace(C, A, p, q)
@@ -182,23 +192,10 @@ function stridedtensortrace!(
         # `scale` also zeroes `C` for `β = 0`, and is applied once per entry of `C`
         Strided._mapreduce_order!(Scaler(α), Adder(), Base.Fix2(scale, β), (C′, A′))
     end
-    return C
+    return nothing
 end
 
-function stridedtensorcontract!(
-        C::StridedView,
-        A::StridedView, pA::Index2Tuple,
-        B::StridedView, pB::Index2Tuple,
-        pAB::IndexTuple,
-        α::Number, β::Number,
-        backend::StridedBLAS, allocator
-    )
-
-    blas_contract!(C, A, pA, B, pB, pAB, α, β, backend, allocator)
-    return C
-end
-
-function stridedtensorcontract!(
+@noinline function stridedtensorcontract!(
         C::StridedView,
         A::StridedView, pA::Index2Tuple,
         B::StridedView, pB::Index2Tuple,
@@ -220,5 +217,5 @@ function stridedtensorcontract!(
     else
         Strided._mapreduce_order!(Scaler(α), Adder(), Base.Fix2(scale, β), (C′, A′, B′))
     end
-    return C
+    return nothing
 end
