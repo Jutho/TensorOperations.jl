@@ -79,11 +79,11 @@ function tensorcontract!(
     )
     α′ = _standardize_blas_scalar(C, α)
     β′ = _standardize_blas_scalar(C, β)
-    _blas_contract_checked!(C, A, pA, conjA, B, pB, conjB, pAB, α′, β′, backend, allocator)
+    stridedblascontract!(C, A, pA, conjA, B, pB, conjB, pAB, α′, β′, backend, allocator)
     return C
 end
 
-function _blas_contract_checked!(
+function stridedblascontract!(
         C, A, pA, conjA, B, pB, conjB, pAB, α, β, backend, allocator
     )
     argcheck_tensorcontract(C, A, pA, B, pB, pAB)
