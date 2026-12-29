@@ -43,6 +43,16 @@ tensorscalar
 As there is typically a simple and unique way of doing so, this method does not have any
 `backend` or `allocator` arguments.
 
+## Scalar coefficients
+
+Backends can standardize `α` and `β` before calling a kernel so that calls with different
+coefficient types can share compiled code.
+
+```@docs
+TensorOperations.standardize_scalartype
+TensorOperations.standardize_blas_scalar
+```
+
 ## Allocations
 
 For some networks, it will be necessary to allocate output and/or intermediate tensors. This

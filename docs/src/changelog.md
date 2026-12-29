@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased](https://github.com/QuantumKitHub/TensorOperations.jl/compare/v5.8.6...HEAD)
+## [Unreleased](https://github.com/QuantumKitHub/TensorOperations.jl/compare/v5.9.0...HEAD)
 
 ### Added
 
@@ -18,6 +18,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 ### Performance
+
+## [5.9.0](https://github.com/QuantumKitHub/TensorOperations.jl/compare/v5.8.6...v5.9.0) - 2026-12-30
+
+### Added
+
+- `TensorOperations.standardize_scalartype` and `TensorOperations.standardize_blas_scalar` are now part of the public API and remain unexported ([#350](https://github.com/QuantumKitHub/TensorOperations.jl/pull/350)).
+
+### Performance
+
+- Strided tensor operations share compiled code across coefficient types and reuse BLAS input packing code. In benchmarks across four Julia versions, precompiling and loading TensorOperations took about 40% less CPU time than in v5.8.6 ([#339](https://github.com/QuantumKitHub/TensorOperations.jl/pull/339)).
 
 ## [5.8.6](https://github.com/QuantumKitHub/TensorOperations.jl/compare/v5.8.5...v5.8.6) - 2026-12-22
 
