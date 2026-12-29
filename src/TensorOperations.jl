@@ -29,6 +29,10 @@ export IndexTuple, Index2Tuple, linearize
 # export debug functionality
 export checkcontractible, tensorcost
 
+@static if VERSION >= v"1.11.0-DEV.469"
+    eval(Expr(:public, :standardize_scalartype, :standardize_blas_scalar))
+end
+
 # Interface and index types
 #---------------------------
 include("indices.jl")

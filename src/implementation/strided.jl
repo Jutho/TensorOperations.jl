@@ -58,12 +58,6 @@ function tensortrace!(
     return C
 end
 
-# BLAS uses the output element type for both real and complex coefficients.
-function _standardize_blas_scalar(C, α)
-    T = scalartype(C)
-    return T <: BlasFloat && isconcretetype(T) ? convert(T, α) : standardize_scalartype(C, α)
-end
-
 function tensorcontract!(
         C::AbstractArray,
         A::AbstractArray, pA::Index2Tuple, conjA::Bool,
@@ -72,8 +66,8 @@ function tensorcontract!(
         α::Number, β::Number,
         backend::StridedBLAS, allocator = DefaultAllocator()
     )
-    α′ = _standardize_blas_scalar(C, α)
-    β′ = _standardize_blas_scalar(C, β)
+    α′ = standardize_blas_scalar(C, α)
+    β′ = standardize_blas_scalar(C, β)
     pAB′ = linearize(pAB)
 
     stridedblascontract!(C, A, pA, conjA, B, pB, conjB, pAB′, α′, β′, backend, allocator)

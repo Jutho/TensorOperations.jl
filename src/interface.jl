@@ -266,6 +266,18 @@ _standardize_scalartype(::Type{T}, α::Real) where {T <: Complex} = convert(real
 _standardize_scalartype(::Type, α::Number) = α      # ensure polynomials and symbolic types are left alone
 
 """
+    standardize_blas_scalar(C, α::Number) -> α′
+
+Convert `α` to `scalartype(C)` when it is a concrete BLAS scalar type. In particular,
+BLAS contractions use complex coefficients for complex outputs even when `α` is real.
+For other output types, fall back to [`standardize_scalartype`](@ref).
+"""
+function standardize_blas_scalar(C, α)
+    T = scalartype(C)
+    return T <: BlasFloat && isconcretetype(T) ? convert(T, α) : standardize_scalartype(C, α)
+end
+
+"""
     tensoralloc(ttype, structure, [istemp=false, allocator])
 
 Allocate memory for a tensor of type `ttype` and structure `structure`. The optional third

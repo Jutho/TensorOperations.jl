@@ -1,5 +1,17 @@
 backendlist = (BaseCopy(), BaseView(), StridedNative(), StridedBLAS())
 
+@testset "Scalar coefficients" begin
+    if isdefined(Base, :ispublic)
+        @test Base.ispublic(TensorOperations, :standardize_scalartype)
+        @test Base.ispublic(TensorOperations, :standardize_blas_scalar)
+    end
+    C = zeros(ComplexF32, 2, 2)
+    @test @inferred(TensorOperations.standardize_scalartype(C, 0.5)) === 0.5f0
+    @test @inferred(TensorOperations.standardize_blas_scalar(C, 0.5)) === ComplexF32(0.5)
+    D = zeros(Complex{Float16}, 2, 2)
+    @test @inferred(TensorOperations.standardize_blas_scalar(D, 0.5)) === Float16(0.5)
+end
+
 # test simple methods
 #---------------------
 @testset "simple methods with backend = $b" for b in backendlist
